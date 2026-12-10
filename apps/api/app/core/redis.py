@@ -5,6 +5,7 @@ import logging
 import redis.asyncio as aioredis
 
 from app.core.config import settings
+from app.core.database import redact_url_credentials
 from app.core.errors import AppError, RateLimitError
 
 logger = logging.getLogger("ragbait.redis")
@@ -14,12 +15,18 @@ _community_redis_client: aioredis.Redis | None = None
 
 
 async def init_redis() -> aioredis.Redis | None:
-    """Initialize Redis connection."""
+    """Initialize primary Redis connection idempotently."""
     global _redis_client
     if not settings.RATE_LIMIT_ENABLED:
         return None
+    if _redis_client is not None:
+        try:
+            await _redis_client.ping()
+            return _redis_client
+        except Exception:
+            await close_redis()
     try:
-        logger.info(f"Connecting to Redis at {settings.REDIS_URL}...")
+        logger.info("Connecting to Redis at %s...", redact_url_credentials(settings.REDIS_URL))
         _redis_client = aioredis.from_url(
             settings.REDIS_URL,
             decode_responses=True,
@@ -30,10 +37,10 @@ async def init_redis() -> aioredis.Redis | None:
         logger.info("Redis connection established.")
         return _redis_client
     except Exception as e:
-        logger.warning(f"Could not connect to Redis: {e}")
+        logger.warning("Could not connect to Redis: %s", type(e).__name__)
         _redis_client = None
         if settings.ENVIRONMENT == "production":
-            raise RuntimeError(f"Redis is required in production: {e}") from e
+            raise RuntimeError(f"Redis is required in production ({type(e).__name__})") from e
         return None
 
 
@@ -42,8 +49,12 @@ async def close_redis() -> None:
     global _redis_client
     if _redis_client is not None:
         logger.info("Closing Redis connection...")
-        await _redis_client.aclose()
-        _redis_client = None
+        try:
+            await _redis_client.aclose()
+        except Exception:
+            pass
+        finally:
+            _redis_client = None
 
 
 def get_redis() -> aioredis.Redis | None:
@@ -65,10 +76,24 @@ async def check_redis_health() -> bool:
 
 
 async def init_community_redis() -> aioredis.Redis | None:
-    """Initialize dedicated volatile in-memory Redis client for community inference."""
+    """Initialize dedicated volatile in-memory Redis client for community inference.
+
+    Skipped automatically in production when ENABLE_COMMUNITY_REDIS is False
+    because community local-compute pooling has been discontinued.
+    """
     global _community_redis_client
+    if settings.ENVIRONMENT == "production" and not settings.ENABLE_COMMUNITY_REDIS:
+        logger.info(
+            "Skipping Community Redis initialization in production "
+            "(community local-compute pooling is discontinued)."
+        )
+        _community_redis_client = None
+        return None
     try:
-        logger.info(f"Connecting to dedicated Community Redis at {settings.COMMUNITY_REDIS_URL}...")
+        logger.info(
+            "Connecting to dedicated Community Redis at %s...",
+            redact_url_credentials(settings.COMMUNITY_REDIS_URL),
+        )
         _community_redis_client = aioredis.from_url(
             settings.COMMUNITY_REDIS_URL,
             decode_responses=True,
@@ -79,10 +104,12 @@ async def init_community_redis() -> aioredis.Redis | None:
         logger.info("Dedicated Community Redis connection established.")
         return _community_redis_client
     except Exception as e:
-        logger.warning(f"Could not connect to Community Redis: {e}")
+        logger.warning("Could not connect to Community Redis: %s", type(e).__name__)
         _community_redis_client = None
-        if settings.ENVIRONMENT == "production":
-            raise RuntimeError(f"Dedicated Community Redis is required in production: {e}") from e
+        if settings.ENVIRONMENT == "production" and settings.ENABLE_COMMUNITY_REDIS:
+            raise RuntimeError(
+                f"Dedicated Community Redis is required when ENABLE_COMMUNITY_REDIS=true ({type(e).__name__})"
+            ) from e
         return None
 
 
