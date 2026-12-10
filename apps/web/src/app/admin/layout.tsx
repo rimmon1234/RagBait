@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Activity, BookOpen, FileText, LayoutDashboard, Loader2, ShieldCheck, UserCheck, Users } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { getActiveSessionOrSignOut } from "@/lib/supabase/session";
 import { fetchWithAuth } from "@/lib/api";
 import type { UserProfile } from "@/types";
 
@@ -27,9 +28,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     const supabase = createClient();
 
     const verifyAdmin = async () => {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
+      const session = await getActiveSessionOrSignOut(supabase);
 
       if (!session) {
         if (isMounted) router.push("/login");

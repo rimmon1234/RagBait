@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { type NextRequest, NextResponse } from "next/server";
+import { isSessionMaxAgeExceeded } from "@/lib/supabase/session";
 
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
@@ -32,6 +33,18 @@ export async function updateSession(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
+  let effectiveUser = user;
+  let expiredByMaxAge = false;
+  if (user && isSessionMaxAgeExceeded(user.last_sign_in_at)) {
+    expiredByMaxAge = true;
+    effectiveUser = null;
+    try {
+      await supabase.auth.signOut();
+    } catch {
+      // cookie cleanup below still clears access
+    }
+  }
+
   const pathname = request.nextUrl.pathname;
   const isAuthRoute =
     pathname.startsWith("/login") ||
@@ -39,6 +52,7 @@ export async function updateSession(request: NextRequest) {
     pathname.startsWith("/auth");
 
   const isProtectedRoute =
+    pathname.startsWith("/chat") ||
     pathname.startsWith("/local-inference") ||
     pathname.startsWith("/credentials") ||
     pathname.startsWith("/access") ||
@@ -46,16 +60,23 @@ export async function updateSession(request: NextRequest) {
     pathname.startsWith("/knowledge-base") ||
     pathname.startsWith("/admin");
 
-  if (!user && isProtectedRoute) {
+  if (!effectiveUser && isProtectedRoute) {
     const redirectUrl = request.nextUrl.clone();
     redirectUrl.pathname = "/login";
     redirectUrl.searchParams.set("redirectedFrom", pathname);
-    return NextResponse.redirect(redirectUrl);
+    if (expiredByMaxAge) {
+      redirectUrl.searchParams.set("reason", "session_expired");
+    }
+    const redirectRes = NextResponse.redirect(redirectUrl);
+    supabaseResponse.cookies.getAll().forEach((cookie) => {
+      redirectRes.cookies.set(cookie.name, cookie.value, cookie);
+    });
+    return redirectRes;
   }
 
-  if (user && isAuthRoute && !pathname.startsWith("/auth/callback")) {
+  if (effectiveUser && isAuthRoute && !pathname.startsWith("/auth/callback")) {
     const redirectUrl = request.nextUrl.clone();
-    redirectUrl.pathname = "/local-inference";
+    redirectUrl.pathname = "/knowledge-base";
     redirectUrl.searchParams.delete("redirectedFrom");
     return NextResponse.redirect(redirectUrl);
   }

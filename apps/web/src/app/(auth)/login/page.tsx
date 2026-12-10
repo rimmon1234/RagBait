@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AlertCircle, ArrowRight, Loader2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { getActiveSessionOrSignOut } from "@/lib/supabase/session";
 import { fetchWithAuth } from "@/lib/api";
 import type { AccessStateResponse } from "@/types";
 
@@ -14,11 +15,19 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false);
 
-  // Auto-redirect if already authenticated
+  // Auto-redirect if already authenticated within the 24-hour login window
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("reason") === "session_expired") {
+        setSessionExpiredNotice(true);
+      }
+    }
+
     const supabase = createClient();
-    supabase.auth.getSession().then(async ({ data: { session } }) => {
+    getActiveSessionOrSignOut(supabase).then(async (session) => {
       if (session) {
         try {
           const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
@@ -128,6 +137,13 @@ export default function LoginPage() {
                   Enter your college email and password to access your study workspace.
                 </p>
             </div>
+
+            {sessionExpiredNotice && !error && (
+                <div className="mt-5 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>Your session expired after 24 hours. Please sign in again.</span>
+                </div>
+            )}
 
             {error && (
                 <div className="mt-5 flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">

@@ -48,6 +48,11 @@ class Settings(BaseSettings):
         default="mock-jwt-secret-for-local-dev-at-least-32-chars",
         description="Secret key for JWT verification if symmetric",
     )
+    SESSION_MAX_AGE_HOURS: int = Field(
+        default=24,
+        ge=1,
+        description="Maximum authenticated session lifetime in hours before mandatory re-login",
+    )
 
     # Redis & Rate Limiting (M2.4 Shared Persistence)
     REDIS_URL: str = "redis://127.0.0.1:6379/0"
