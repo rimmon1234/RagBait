@@ -4,12 +4,14 @@ import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-import asyncpg  # type: ignore[import-untyped]
+import asyncpg
 
 from app.core.config import settings
+from app.core.database import create_postgres_pool
 from app.modules.credentials.errors import (
     VaultConfigurationError,
     VaultDatabaseError,
+    VaultError,
 )
 
 logger = logging.getLogger("ragbait.vault")
@@ -41,18 +43,29 @@ async def init_vault_pool(dsn: str | None = None) -> asyncpg.Pool:
         )
 
     try:
-        _vault_pool = await asyncpg.create_pool(
-            dsn=vault_dsn,
+        _vault_pool = await create_postgres_pool(
+            vault_dsn,
             min_size=settings.VAULT_POOL_MIN,
             max_size=settings.VAULT_POOL_MAX,
             command_timeout=settings.DATABASE_COMMAND_TIMEOUT,
+            connect_timeout=settings.DATABASE_CONNECT_TIMEOUT,
+            purpose="vault",
         )
+        if settings.ENVIRONMENT == "production":
+            from app.modules.credentials.kms import get_kek_provider
+
+            provider = get_kek_provider()
+            await provider.avalidate_connection()
         logger.info("Dedicated vault connection pool initialized successfully")
         return _vault_pool
+    except VaultError:
+        await close_vault_pool()
+        raise
     except Exception as exc:
-        logger.error(f"Failed to initialize dedicated vault connection pool: {exc}")
+        await close_vault_pool()
+        logger.error("Failed to initialize dedicated vault connection pool: %s", type(exc).__name__)
         raise VaultDatabaseError(
-            f"Vault database connection failed: {exc}",
+            "Vault database or KMS initialization failed",
             code="VAULT_DB_CONN_FAILED",
         ) from exc
 

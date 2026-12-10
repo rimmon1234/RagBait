@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-import asyncpg  # type: ignore[import-untyped]
+import asyncpg
 
 from app.core.config import settings
 from app.modules.credentials.crypto import (
@@ -15,7 +15,6 @@ from app.modules.credentials.crypto import (
     compute_fingerprint,
     decrypt_payload,
     encrypt_payload,
-    generate_dek,
     mask_credential,
 )
 from app.modules.credentials.errors import (
@@ -24,7 +23,7 @@ from app.modules.credentials.errors import (
     VaultDuplicateError,
     VaultKeyError,
 )
-from app.modules.credentials.kms import KEKProvider, LocalHKDFKEKProvider
+from app.modules.credentials.kms import KEKProvider, get_kek_provider
 from app.modules.credentials.schemas import (
     DecryptedCredential,
     StoredCredentialResult,
@@ -75,7 +74,7 @@ async def store_credential(
     kek_ver = kek_version or settings.VAULT_KEK_VERSION
     wrap_ctx_ver = wrapping_context_version or settings.VAULT_WRAPPING_CONTEXT_VERSION
 
-    provider = kek_provider or LocalHKDFKEKProvider(settings.VAULT_MASTER_KEY)
+    provider = kek_provider or get_kek_provider()
 
     # 1. Fingerprint and mask using canonicalized key material
     fingerprint = compute_fingerprint(cleaned_key, settings.VAULT_PEPPER_SECRET)
@@ -133,12 +132,14 @@ async def store_credential(
             payload_aad = build_payload_aad(owner_id, cred_id, provider_id, data_enc_ver)
             wrapping_aad = build_wrapping_aad(owner_id, cred_id, provider_id, kek_ver, wrap_ctx_ver)
 
-            # 3. Generate DEK & encrypt canonical payload
-            dek = generate_dek()
-            ciphertext, nonce = encrypt_payload(cleaned_key, dek, payload_aad)
-
-            # 4. Wrap DEK with master KEK
-            encrypted_dek, dek_nonce, dek_auth_tag = provider.wrap_dek(dek, wrapping_aad, kek_ver)
+            # 3. Generate DEK via KMS/KEK provider & encrypt canonical payload locally
+            dek, encrypted_dek, dek_nonce, dek_auth_tag = await provider.agenerate_data_key(
+                wrapping_aad, kek_ver
+            )
+            try:
+                ciphertext, nonce = encrypt_payload(cleaned_key, dek, payload_aad)
+            finally:
+                del dek
 
             # 5. Insert public metadata (default status: disabled, unvalidated)
             try:
@@ -213,9 +214,6 @@ async def store_credential(
                 wrap_ctx_ver,
             )
 
-            # Explicitly clear plaintext key and DEK from scope
-            del dek
-
     logger.info(
         f"Credential {cred_id} securely stored in vault (payload_v: {data_enc_ver}, kek_v: {kek_ver})"
     )
@@ -265,7 +263,7 @@ async def retrieve_decrypted_credential(
     Verifies owner authorization and active status before unwrapping the DEK.
     Separates wrapping AAD for DEK unwrapping and payload AAD for payload decryption.
     """
-    provider = kek_provider or LocalHKDFKEKProvider(settings.VAULT_MASTER_KEY)
+    provider = kek_provider or get_kek_provider()
 
     async with get_vault_session() as conn:
         row = await conn.fetchrow(
@@ -311,7 +309,7 @@ async def retrieve_decrypted_credential(
         row["kek_version"],
         row["wrapping_context_version"],
     )
-    dek = provider.unwrap_dek(
+    dek = await provider.aunwrap_dek(
         row["encrypted_dek"],
         row["dek_nonce"],
         row["dek_auth_tag"],
@@ -326,10 +324,11 @@ async def retrieve_decrypted_credential(
         row["provider_id"],
         row["data_encryption_version"],
     )
-    raw_key = decrypt_payload(row["ciphertext"], row["nonce"], dek, payload_aad)
-
-    # Explicitly clear DEK
-    del dek
+    try:
+        raw_key = decrypt_payload(row["ciphertext"], row["nonce"], dek, payload_aad)
+    finally:
+        # Explicitly clear DEK
+        del dek
 
     return DecryptedCredential(
         id=row["id"],
@@ -370,7 +369,7 @@ async def rewrap_credential_dek(
     if target_kek_ver is None or target_kek_ver < 1:
         raise VaultKeyError("New KEK version must be >= 1")
 
-    old_provider = current_kek_provider or LocalHKDFKEKProvider(settings.VAULT_MASTER_KEY)
+    old_provider = current_kek_provider or get_kek_provider()
     new_provider = new_kek_provider or old_provider
 
     async with get_vault_session() as conn:
@@ -404,7 +403,7 @@ async def rewrap_credential_dek(
             old_kek_ver,
             old_ctx_ver,
         )
-        dek = old_provider.unwrap_dek(
+        dek = await old_provider.aunwrap_dek(
             row["encrypted_dek"],
             row["dek_nonce"],
             row["dek_auth_tag"],
@@ -420,11 +419,14 @@ async def rewrap_credential_dek(
             target_kek_ver,
             new_wrapping_context_version,
         )
-        new_encrypted_dek, new_dek_nonce, new_dek_auth_tag = new_provider.wrap_dek(
-            dek,
-            new_wrapping_aad,
-            target_kek_ver,
-        )
+        try:
+            new_encrypted_dek, new_dek_nonce, new_dek_auth_tag = await new_provider.awrap_dek(
+                dek,
+                new_wrapping_aad,
+                target_kek_ver,
+            )
+        finally:
+            del dek
 
         # 3. Atomically update ONLY the DEK and KEK version fields in private.api_key_secrets
         # Notice: ciphertext, nonce, and data_encryption_version are NEVER modified!
@@ -446,8 +448,6 @@ async def rewrap_credential_dek(
             new_wrapping_context_version,
             credential_id,
         )
-
-        del dek
 
     logger.info(
         f"Credential {credential_id} DEK successfully rewrapped (kek_v: {old_kek_ver} -> {target_kek_ver}, ctx_v: {new_wrapping_context_version})"

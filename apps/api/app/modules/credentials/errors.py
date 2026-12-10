@@ -116,3 +116,18 @@ class VaultDatabaseError(VaultError):
             code=code,
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
+
+
+class VaultKMSUnavailableError(VaultError):
+    """Raised when the Cloud KMS backend is unavailable, throttled, or times out."""
+
+    def __init__(
+        self,
+        message: str = "Cloud KMS service is temporarily unavailable",
+        code: str = "KMS_UNAVAILABLE",
+    ):
+        super().__init__(
+            message=message,
+            code=code,
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )

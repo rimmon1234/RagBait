@@ -19,9 +19,16 @@ from app.modules.credentials.errors import (
     VaultDuplicateError,
     VaultError,
     VaultKeyError,
+    VaultKMSUnavailableError,
     VaultTamperError,
 )
-from app.modules.credentials.kms import KEKProvider, LocalHKDFKEKProvider
+from app.modules.credentials.kms import (
+    AWS_KMS_DEK_NONCE_MARKER,
+    AWSKMSKEKProvider,
+    KEKProvider,
+    LocalHKDFKEKProvider,
+    get_kek_provider,
+)
 from app.modules.credentials.repository import (
     delete_credential_secret,
     get_credential_metadata,
@@ -59,6 +66,8 @@ from app.modules.credentials.vault import (
 )
 
 __all__ = [
+    "AWS_KMS_DEK_NONCE_MARKER",
+    "AWSKMSKEKProvider",
     "ApiKeyMetadataRecord",
     "ChatEntitlementResponse",
     "CredentialCreateRequest",
@@ -69,6 +78,7 @@ __all__ = [
     "EncryptedSecretRecord",
     "KEKProvider",
     "LocalHKDFKEKProvider",
+    "get_kek_provider",
     "StoredCredentialResult",
     "ValidationOutcome",
     "ValidationResult",
@@ -81,6 +91,7 @@ __all__ = [
     "VaultDuplicateError",
     "VaultError",
     "VaultKeyError",
+    "VaultKMSUnavailableError",
     "VaultTamperError",
     "build_aad",
     "build_payload_aad",
