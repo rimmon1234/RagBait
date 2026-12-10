@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 import asyncpg
 
 from app.core.config import settings
+from app.core.database import create_postgres_pool
 from app.modules.knowledge_base.embeddings.model_manifest import get_model_manifest
 from app.modules.knowledge_base.embeddings.repository import (
     claim_next_embedding_job,
@@ -57,11 +58,12 @@ class KnowledgeBaseEmbeddingWorker:
             f"(model={manifest.model_id}, fingerprint={manifest.model_fingerprint}, "
             f"batch_size={self.batch_size}, poll={self.poll_interval}s)"
         )
-        self.pool = await asyncpg.create_pool(
-            dsn=self.dsn,
+        self.pool = await create_postgres_pool(
+            self.dsn,
             min_size=1,
             max_size=5,
             command_timeout=30.0,
+            purpose="kb_embedding_worker",
         )
         self.is_running = True
 

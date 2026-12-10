@@ -9,6 +9,7 @@ from uuid import uuid4
 import asyncpg
 
 from app.core.config import settings
+from app.core.database import create_postgres_pool
 from app.modules.knowledge_base.indexing_repository import claim_next_indexing_job
 from app.modules.knowledge_base.indexing_service import process_single_indexing_job
 
@@ -44,11 +45,12 @@ class KnowledgeBaseIndexingWorker:
         logger.info(
             f"Starting KB indexing worker '{self.worker_id}' (poll_interval={self.poll_interval}s, lease_ttl={self.lease_ttl_seconds}s)"
         )
-        self.pool = await asyncpg.create_pool(
-            dsn=self.dsn,
+        self.pool = await create_postgres_pool(
+            self.dsn,
             min_size=1,
             max_size=5,
             command_timeout=30.0,
+            purpose="kb_indexing_worker",
         )
         self.is_running = True
 

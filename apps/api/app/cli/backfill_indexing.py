@@ -6,9 +6,8 @@ import logging
 from typing import Any
 from uuid import UUID
 
-import asyncpg
-
 from app.core.config import settings
+from app.core.database import create_postgres_pool
 
 logging.basicConfig(
     level=logging.INFO,
@@ -28,7 +27,7 @@ async def run_backfill(
     Returns:
         (discovered_count, enqueued_count)
     """
-    pool = await asyncpg.create_pool(dsn=dsn, min_size=1, max_size=3)
+    pool = await create_postgres_pool(dsn, min_size=1, max_size=3, purpose="backfill_indexing_cli")
     try:
         async with pool.acquire() as conn:
             query = """
