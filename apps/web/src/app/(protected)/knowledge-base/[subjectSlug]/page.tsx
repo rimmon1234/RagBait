@@ -17,7 +17,7 @@ export default function SubjectDetailPage() {
   const subjectSlug = routeParams?.subjectSlug;
   const { user: currentUser } = useCurrentUser();
   const isAdmin = currentUser?.role === "admin" || currentUser?.role === "super_admin";
-  const canUpload = Boolean(currentUser && (isAdmin || currentUser.approval_status === "approved"));
+  const canUpload = isAdmin;
 
   const { subjects, loading: subjectsLoading } = useKnowledgeSubjects();
   const currentSubject = subjects.find((s) => s.slug === subjectSlug);

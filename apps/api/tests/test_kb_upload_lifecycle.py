@@ -221,7 +221,7 @@ async def test_kb_auth_unapproved_student_forbidden(client: httpx.AsyncClient):
 
 @pytest.mark.asyncio
 async def test_kb_auth_non_contributor_approved_student_allowed(client: httpx.AsyncClient):
-    """Approved student with ZERO contributed cloud keys CAN read and upload to Knowledge Base."""
+    """Approved student with ZERO contributed cloud keys CAN read KB, while uploads remain restricted to admins."""
     subject_id, topic_id, _ = await create_test_taxonomy()
     user_id = await create_db_user(role="user", status="approved")
     headers = setup_auth_context(user_id=user_id, role="user", status="approved")
@@ -250,8 +250,13 @@ async def test_kb_auth_non_contributor_approved_student_allowed(client: httpx.As
         },
         headers=headers,
     )
-    assert upload_resp.status_code == 201
-    CREATED_STORAGE_PATHS.append(upload_resp.json()["storage_path"])
+    assert upload_resp.status_code == 403
+    assert upload_resp.json()["error"]["code"] == "ADMIN_REQUIRED"
+    async with pool.acquire() as conn:
+        doc_count = await conn.fetchval(
+            "SELECT count(*)::int FROM public.kb_documents WHERE uploader_id = $1", user_id
+        )
+        assert doc_count == 0
 
 
 # ------------------------------------------------------------------------------
@@ -805,8 +810,8 @@ async def test_kb_confirm_upload_unauthorized_user_rejected(client: httpx.AsyncC
     )
     doc_id = intent_resp.json()["document_id"]
 
-    # Switch to another approved user (User B) -> confirming User A's upload must be rejected
-    headers_b = setup_auth_context(user_id=user_b, role="user")
+    # Switch to another trusted admin (User B) -> confirming User A's upload must be rejected
+    headers_b = setup_auth_context(user_id=user_b, role="admin")
     confirm_resp = await client.post(
         f"/api/v1/kb/documents/{doc_id}/confirm-upload", headers=headers_b
     )
@@ -1231,15 +1236,14 @@ async def test_kb_delete_document_non_owner_blocked(client: httpx.AsyncClient):
 
 
 @pytest.mark.asyncio
-async def test_kb_normal_user_upload_confirm_and_own_delete_allowed(client: httpx.AsyncClient):
-    """Approved normal users can upload/confirm their own PDF, cannot delete others', and can delete their own."""
+async def test_kb_normal_user_upload_confirm_blocked_and_own_delete_allowed(client: httpx.AsyncClient):
+    """Ordinary approved students are blocked from upload-intent/confirm-upload until isolated parser hosting exists, while owner-only deletion remains enforced."""
     subject_id, topic_id, _ = await create_test_taxonomy()
     student_a = await create_db_user(role="user", status="approved")
     student_b = await create_db_user(role="user", status="approved")
+    admin_id = await create_db_user(role="admin", status="approved")
 
     headers_a = setup_auth_context(user_id=student_a, role="user")
-    pdf_bytes = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF"
-
     intent_resp = await client.post(
         "/api/v1/kb/documents/upload-intent",
         json={
@@ -1248,27 +1252,47 @@ async def test_kb_normal_user_upload_confirm_and_own_delete_allowed(client: http
             "title": "Student A Notes",
             "original_filename": "student_a.pdf",
             "mime_type": "application/pdf",
-            "file_size_bytes": len(pdf_bytes),
+            "file_size_bytes": 128,
         },
         headers=headers_a,
     )
-    assert intent_resp.status_code == 201
-    doc_id = intent_resp.json()["document_id"]
-    storage_path = intent_resp.json()["storage_path"]
-    CREATED_STORAGE_PATHS.append(storage_path)
+    assert intent_resp.status_code == 403
+    assert intent_resp.json()["error"]["code"] == "ADMIN_REQUIRED"
 
+    confirm_resp = await client.post(
+        f"/api/v1/kb/documents/{uuid4()}/confirm-upload",
+        json={"file_size_bytes": 128},
+        headers=headers_a,
+    )
+    assert confirm_resp.status_code == 403
+    assert confirm_resp.json()["error"]["code"] == "ADMIN_REQUIRED"
+
+    # Seed an existing student-owned uploaded document directly to verify owner-only delete remains intact
+    doc_id = uuid4()
+    storage_path = f"documents/{doc_id}/source.pdf"
+    CREATED_STORAGE_PATHS.append(storage_path)
+    pdf_bytes = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF"
     storage_client = await storage.get_storage_client()
     await storage_client.storage.from_(settings.KB_STORAGE_BUCKET).upload(
         storage_path, pdf_bytes, {"content-type": "application/pdf"}
     )
-
-    confirm_resp = await client.post(
-        f"/api/v1/kb/documents/{doc_id}/confirm-upload",
-        json={"file_size_bytes": len(pdf_bytes)},
-        headers=headers_a,
-    )
-    assert confirm_resp.status_code == 200
-    assert confirm_resp.json()["document"]["upload_status"] == "uploaded"
+    pool = get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """
+            INSERT INTO public.kb_documents (
+                id, subject_id, topic_id, uploader_id, title, original_filename,
+                storage_path, mime_type, file_size_bytes, upload_status, extraction_status, is_archived
+            )
+            VALUES ($1, $2, $3, $4, 'Student A Owned Doc', 'student_a.pdf', $5, 'application/pdf', $6, 'uploaded', 'completed', false)
+            """,
+            doc_id,
+            subject_id,
+            topic_id,
+            student_a,
+            storage_path,
+            len(pdf_bytes),
+        )
 
     # Student B cannot delete Student A's uploaded PDF
     headers_b = setup_auth_context(user_id=student_b, role="user")
@@ -1276,10 +1300,11 @@ async def test_kb_normal_user_upload_confirm_and_own_delete_allowed(client: http
     assert del_b.status_code == 400
     assert del_b.json()["error"]["code"] == "UNAUTHORIZED_DELETION"
 
-    # Student A can delete their own uploaded PDF
+    # Student A CAN delete their own uploaded PDF (or admin can)
     headers_a = setup_auth_context(user_id=student_a, role="user")
     del_a = await client.delete(f"/api/v1/kb/documents/{doc_id}", headers=headers_a)
     assert del_a.status_code == 204
+    _ = admin_id
 
 
 # ------------------------------------------------------------------------------

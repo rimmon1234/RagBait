@@ -22,7 +22,7 @@ export default function TopicDocumentsPage() {
 
   const { user: currentUser } = useCurrentUser();
   const isAdmin = currentUser?.role === "admin" || currentUser?.role === "super_admin";
-  const canUpload = Boolean(currentUser && (isAdmin || currentUser.approval_status === "approved"));
+  const canUpload = isAdmin;
 
   // Find Subject
   const { subjects, loading: subjectsLoading } = useKnowledgeSubjects();

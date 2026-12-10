@@ -15,6 +15,7 @@ from uuid import UUID
 
 import asyncpg
 
+from app.core.database import create_postgres_pool
 from app.core.errors import NotFoundError
 from app.modules.knowledge_base.extractor_exceptions import (
     ChecksumMismatchError,
@@ -71,11 +72,12 @@ class KnowledgeBaseExtractionWorker:
             f"Starting KB extraction worker '{self.worker_id}' (lease_ttl={self.settings.JOB_LEASE_TTL_SECONDS}s, "
             f"heartbeat={self.settings.HEARTBEAT_INTERVAL_SECONDS}s)"
         )
-        self.pool = await asyncpg.create_pool(
-            dsn=dsn,
+        self.pool = await create_postgres_pool(
+            dsn,
             min_size=1,
             max_size=self.settings.CONCURRENCY + 2,
             command_timeout=30.0,
+            purpose="kb_extraction_worker",
         )
         self.is_running = True
 
@@ -203,6 +205,26 @@ class KnowledgeBaseExtractionWorker:
         mime_type: str = job["mime_type"]
         expected_size: int = job["file_size_bytes"]
         expected_sha256: str | None = job["sha256_checksum"]
+        uploader_role: str | None = job.get("uploader_role")
+
+        if "uploader_role" in job and uploader_role not in ("admin", "super_admin"):
+            logger.error(
+                "Refusing to execute parser for untrusted uploader_role='%s' on job %s (doc %s)",
+                uploader_role,
+                job_id,
+                document_id,
+            )
+            async with self.pool.acquire() as conn:
+                await fail_job_permanent(
+                    conn=conn,
+                    job_id=job_id,
+                    document_id=document_id,
+                    worker_id=self.worker_id,
+                    lease_token=lease_token,
+                    error_code="UNTRUSTED_DOCUMENT_PARSER_BLOCKED",
+                    error_message="Untrusted document parser execution is blocked until external parser isolation is enabled.",
+                )
+            return
 
         logger.info(
             f"Worker '{self.worker_id}' processing job {job_id} for doc {document_id} "

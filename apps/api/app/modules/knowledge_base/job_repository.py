@@ -39,7 +39,8 @@ async def claim_next_job(
                 d.file_size_bytes,
                 d.sha256_checksum,
                 d.title,
-                d.extraction_version
+                d.extraction_version,
+                up.role AS uploader_role
             FROM public.kb_documents d
             JOIN public.kb_extraction_jobs j ON j.document_id = d.id
             JOIN public.kb_topics t ON t.id = d.topic_id
@@ -85,7 +86,8 @@ async def claim_next_job(
           AND j.attempts < j.max_attempts
         RETURNING j.id AS job_id, j.document_id, j.worker_id, j.lease_token, j.attempts,
                   j.max_attempts, j.locked_until, ed.storage_path, ed.mime_type,
-                  ed.file_size_bytes, ed.sha256_checksum, ed.title, ed.extraction_version;
+                  ed.file_size_bytes, ed.sha256_checksum, ed.title, ed.extraction_version,
+                  ed.uploader_role;
         """,
         worker_id,
         str(lease_ttl_seconds),
