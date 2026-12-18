@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/client";
+import { getActiveSessionOrSignOut } from "@/lib/supabase/session";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
@@ -21,9 +22,7 @@ export async function fetchWithAuth<T>(
   options: RequestInit = {}
 ): Promise<T> {
   const supabase = createClient();
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
+  const session = await getActiveSessionOrSignOut(supabase);
 
   const headers = new Headers(options.headers);
   headers.set("Content-Type", "application/json");

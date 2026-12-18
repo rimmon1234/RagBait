@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { BookOpen, Key, LogOut, MessageSquare, Shield, Sparkles, User } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { getActiveSessionOrSignOut } from "@/lib/supabase/session";
 import type { UserProfile } from "@/types";
 
 export function Navbar() {
@@ -23,9 +24,7 @@ export function Navbar() {
     const supabase = createClient();
 
     const loadUser = async () => {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
+      const session = await getActiveSessionOrSignOut(supabase);
       if (!session) {
         setProfile(null);
         setLoading(false);

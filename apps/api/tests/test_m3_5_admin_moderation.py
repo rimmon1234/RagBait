@@ -1107,8 +1107,11 @@ async def test_worker_taxonomy_fencing_lifecycle():
 
 
 @pytest.mark.asyncio
-async def test_uploader_pending_visibility_and_taxonomy_enforcement():
+async def test_uploader_pending_visibility_and_taxonomy_enforcement(monkeypatch: pytest.MonkeyPatch):
     """Verify trusted uploader can view own pending document, students cannot, and inactive taxonomy blocks."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "KB_ALLOW_STUDENT_UPLOADS", False)
     admin_id, admin_token = await create_user_helper(role="admin", status="approved")
     uploader_id, uploader_token = await create_user_helper(role="admin", status="approved")
     other_id, other_token = await create_user_helper(role="user", status="approved")
@@ -1171,14 +1174,14 @@ async def test_uploader_pending_visibility_and_taxonomy_enforcement():
         doc_res_archived = await client.get(f"/api/v1/kb/documents/{doc_id}", headers=other_headers)
         assert doc_res_archived.status_code == 404
 
-        # 4. Another student cannot confirm uploader's upload -> 400 UNAUTHORIZED_CONFIRMATION
+        # 4. Ordinary student cannot confirm uploads -> 403 ADMIN_REQUIRED
         confirm_res = await client.post(
             f"/api/v1/kb/documents/{doc_id}/confirm-upload",
             headers=other_headers,
             json={"file_size_bytes": 100},
         )
-        assert confirm_res.status_code == 400
-        assert confirm_res.json()["error"]["code"] == "UNAUTHORIZED_CONFIRMATION"
+        assert confirm_res.status_code == 403
+        assert confirm_res.json()["error"]["code"] == "ADMIN_REQUIRED"
 
 
 @pytest.mark.asyncio

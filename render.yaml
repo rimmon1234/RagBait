@@ -1,0 +1,65 @@
+# RagBait Render Blueprint (D1 Production Topology)
+# NOTE:
+# - No secrets are stored in this file. Create an Environment Group named
+#   `ragbait-production-secrets` in the Render Dashboard containing all secrets
+#   listed in docs/deployment/D1_PRODUCTION_DEPLOYMENT_GUIDE.md.
+# - Primary Redis (`ragbait-redis-production`) is already provisioned; link its
+#   internal URL (`REDIS_URL`) inside the Environment Group. Do NOT create a
+#   second Community Redis service.
+# - The untrusted PDF extraction worker (`app.modules.knowledge_base.worker`)
+#   requires an OCI/Docker daemon (`KB_WORKER_PARSER_ISOLATION_MODE=container_required`)
+#   and MUST be deployed on the dedicated external Linux parser VM rather than Render.
+
+services:
+  - type: web
+    name: ragbait-api
+    runtime: docker
+    rootDir: apps/api
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    region: oregon
+    plan: standard
+    numInstances: 1
+    healthCheckPath: /health/ready
+    dockerCommand: sh -c "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1"
+    envVars:
+      - fromGroup: ragbait-production-secrets
+
+  - type: worker
+    name: ragbait-indexing-worker
+    runtime: docker
+    rootDir: apps/api
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    region: oregon
+    plan: starter
+    numInstances: 1
+    dockerCommand: python -m app.workers.indexing_worker --poll-interval 2.0
+    envVars:
+      - fromGroup: ragbait-production-secrets
+
+  - type: worker
+    name: ragbait-embedding-worker
+    runtime: docker
+    rootDir: apps/api
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    region: oregon
+    plan: standard
+    numInstances: 1
+    dockerCommand: python -m app.workers.embedding_worker --poll-interval 2.0 --batch-size 16
+    envVars:
+      - fromGroup: ragbait-production-secrets
+
+  - type: worker
+    name: ragbait-compaction-worker
+    runtime: docker
+    rootDir: apps/api
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    region: oregon
+    plan: starter
+    numInstances: 1
+    dockerCommand: python -m app.modules.chat.context.compaction_worker --poll-interval 2.0
+    envVars:
+      - fromGroup: ragbait-production-secrets

@@ -350,8 +350,12 @@ async def test_credential_tier_consent_and_quota_exhausted_entitlement_rules(
 @pytest.mark.asyncio
 async def test_kb_uploads_and_parser_restricted_to_trusted_admins(
     client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
 ):
     """Ordinary approved students (even contributors) cannot initiate/confirm KB uploads, claim jobs, or retry non-admin docs."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "KB_ALLOW_STUDENT_UPLOADS", False)
     subject_id, topic_id = await create_taxonomy()
     student_id, student_tok = await create_user_with_token(
         "contrib_student", role="user", approval_status="approved"

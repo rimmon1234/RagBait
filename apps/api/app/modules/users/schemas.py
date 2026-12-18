@@ -20,6 +20,7 @@ class UserProfile(BaseModel):
     approval_status: ApprovalStatus
     created_at: datetime
     updated_at: datetime
+    can_upload_kb: bool = False
 
 
 class ProfileUpdateRequest(BaseModel):
@@ -43,6 +44,7 @@ class UserAdminResponse(BaseModel):
     approval_status: ApprovalStatus
     created_at: datetime
     updated_at: datetime
+    can_upload_kb: bool = False
 
 
 class PaginatedUsersResponse(BaseModel):

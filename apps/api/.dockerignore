@@ -1,0 +1,23 @@
+# Local virtual environments and caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Secrets & local environment files (NEVER bake into image)
+.env
+.env.*
+*.pem
+*.key
+
+# Tests, parser sandbox assets & unrelated workspace files
+tests/
+docker/
+*.log
+.git/
+node_modules/

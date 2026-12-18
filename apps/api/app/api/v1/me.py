@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
+from app.core.config import settings
 from app.core.dependencies import (
     check_user_chat_entitlement,
     get_current_profile,
@@ -40,7 +41,10 @@ async def get_my_profile(
     profile: UserProfile = Depends(require_not_suspended),
 ) -> UserProfile:
     """Return the profile of the currently authenticated user."""
-    return profile
+    can_upload = profile.approval_status == "approved" and (
+        profile.role in ("admin", "super_admin") or settings.kb_student_uploads_enabled
+    )
+    return profile.model_copy(update={"can_upload_kb": can_upload})
 
 
 @router.get(

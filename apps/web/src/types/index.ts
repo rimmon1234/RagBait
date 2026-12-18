@@ -18,6 +18,7 @@ export interface UserProfile {
   approval_status: ApprovalStatus;
   created_at: string;
   updated_at: string;
+  can_upload_kb?: boolean;
 }
 
 export interface AccessStateResponse {

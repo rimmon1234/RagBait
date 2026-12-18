@@ -248,7 +248,7 @@ describe("Knowledge Base Pages Integration", () => {
     });
   });
 
-  it("allows ordinary approved students to upload materials while restricting Manage Subjects to admins", async () => {
+  it("hides Upload Material and Manage Subjects buttons for ordinary students while showing them for admins", async () => {
     vi.mocked(api.fetchWithAuth).mockImplementation(async (url: string) => {
       if (url.includes("/api/v1/me")) {
         return mockProfile; // role: "user", approval_status: "approved"
@@ -263,7 +263,7 @@ describe("Knowledge Base Pages Integration", () => {
     await waitFor(() => {
       expect(screen.getByText("Database Management Systems")).toBeInTheDocument();
     });
-    expect(screen.getByRole("button", { name: /Upload Material/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Upload Material/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Manage \/ Add Subjects/i })).not.toBeInTheDocument();
     unmount();
 
@@ -284,7 +284,7 @@ describe("Knowledge Base Pages Integration", () => {
     });
   });
 
-  it("lets approved students upload on topic pages and only delete their own documents", async () => {
+  it("hides Upload Material for ordinary students on topic pages and only allows deleting their own documents", async () => {
     vi.mocked(api.fetchWithAuth).mockImplementation(async (url: string) => {
       if (url.includes("/api/v1/me")) {
         return mockProfile; // id: "user-1", role: "user"
@@ -313,10 +313,45 @@ describe("Knowledge Base Pages Integration", () => {
       expect(screen.getByText("Handwritten Class Notes Unit 2")).toBeInTheDocument();
     });
 
-    // Normal user sees Upload Material button
-    expect(screen.getByRole("button", { name: /Upload Material/i })).toBeInTheDocument();
+    // Normal users do not see Upload Material until external isolated parser hosting is enabled
+    expect(screen.queryByRole("button", { name: /Upload Material/i })).not.toBeInTheDocument();
 
     // Only 1 delete icon button should render (for doc-1 owned by user-1, NOT doc-2 owned by user-2)
+    expect(screen.getAllByTitle("Delete study document")).toHaveLength(1);
+  });
+});
+
+
+describe("Knowledge Base Student Upload Capability Flag", () => {
+  it("shows Upload Material to approved normal students when backend sets can_upload_kb=true while restricting delete to own docs", async () => {
+    vi.mocked(api.fetchWithAuth).mockImplementation(async (url: string) => {
+      if (url.includes("/api/v1/me")) {
+        return { ...mockProfile, role: "user", can_upload_kb: true };
+      }
+      if (url.includes("/api/v1/kb/subjects/sub-1/topics")) {
+        return mockTopics;
+      }
+      if (url.includes("/api/v1/kb/subjects")) {
+        return mockSubjects;
+      }
+      if (url.includes("/api/v1/kb/topics/top-1/documents")) {
+        return {
+          items: mockDocuments,
+          total: 2,
+          limit: 20,
+          offset: 0,
+        };
+      }
+      throw new Error(`Unhandled url: ${url}`);
+    });
+
+    render(<TopicDocumentsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText("SQL Joins and Subqueries Cheatsheet")).toBeInTheDocument();
+    });
+
+    expect(screen.getByRole("button", { name: /Upload Material/i })).toBeInTheDocument();
     expect(screen.getAllByTitle("Delete study document")).toHaveLength(1);
   });
 });

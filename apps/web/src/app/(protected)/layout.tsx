@@ -4,6 +4,12 @@ import { useEffect, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import {
+  clampTimeoutMs,
+  getActiveSessionOrSignOut,
+  getSessionRemainingMs,
+  isSessionMaxAgeExceeded,
+} from "@/lib/supabase/session";
 
 export default function ProtectedLayout({
   children,
@@ -16,15 +22,38 @@ export default function ProtectedLayout({
 
   useEffect(() => {
     const supabase = createClient();
+    let expiryTimer: ReturnType<typeof setTimeout> | null = null;
 
-    // 1. Initial active session check
-    supabase.auth.getSession().then(({ data: { session } }) => {
+    const redirectToLogin = (expired = false) => {
+      setIsAuthenticated(false);
+      const reasonParam = expired ? "&reason=session_expired" : "";
+      const loginUrl = `/login?redirectedFrom=${encodeURIComponent(pathname || "/knowledge-base")}${reasonParam}`;
+      router.replace(loginUrl);
+    };
+
+    const scheduleAutoSignOut = (lastSignInAt?: string | null) => {
+      if (expiryTimer) {
+        clearTimeout(expiryTimer);
+        expiryTimer = null;
+      }
+      const remaining = getSessionRemainingMs(lastSignInAt);
+      if (remaining === null) return;
+      if (remaining <= 0) {
+        supabase.auth.signOut().catch(() => undefined).finally(() => redirectToLogin(true));
+        return;
+      }
+      expiryTimer = setTimeout(() => {
+        supabase.auth.signOut().catch(() => undefined).finally(() => redirectToLogin(true));
+      }, clampTimeoutMs(remaining));
+    };
+
+    // 1. Initial active session check (enforces 24h max login lifetime)
+    getActiveSessionOrSignOut(supabase).then((session) => {
       if (!session) {
-        setIsAuthenticated(false);
-        const loginUrl = `/login?redirectedFrom=${encodeURIComponent(pathname || "/local-inference")}`;
-        router.replace(loginUrl);
+        redirectToLogin();
       } else {
         setIsAuthenticated(true);
+        scheduleAutoSignOut(session.user?.last_sign_in_at);
       }
     });
 
@@ -33,15 +62,21 @@ export default function ProtectedLayout({
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === "SIGNED_OUT" || !session) {
-        setIsAuthenticated(false);
-        const loginUrl = `/login?redirectedFrom=${encodeURIComponent(pathname || "/local-inference")}`;
-        router.replace(loginUrl);
+        if (expiryTimer) {
+          clearTimeout(expiryTimer);
+          expiryTimer = null;
+        }
+        redirectToLogin();
+      } else if (isSessionMaxAgeExceeded(session.user?.last_sign_in_at)) {
+        supabase.auth.signOut().catch(() => undefined).finally(() => redirectToLogin(true));
       } else if (session) {
         setIsAuthenticated(true);
+        scheduleAutoSignOut(session.user?.last_sign_in_at);
       }
     });
 
     return () => {
+      if (expiryTimer) clearTimeout(expiryTimer);
       subscription.unsubscribe();
     };
   }, [router, pathname]);

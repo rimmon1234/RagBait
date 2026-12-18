@@ -2,8 +2,9 @@
 
 import logging
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 from fastapi import Depends, Header, Request
 
@@ -31,9 +32,58 @@ async def get_token(authorization: str | None = Header(None)) -> str:
     return parts[1]
 
 
+def _parse_session_uuid(session_id: str | None) -> UUID | None:
+    """Parse a Supabase session UUID claim cleanly, returning None for non-UUID values."""
+    if not session_id:
+        return None
+    try:
+        return UUID(str(session_id))
+    except ValueError:
+        return None
+
+
+async def _enforce_max_session_age(session_id: str | None) -> None:
+    """Reject backed Supabase sessions that exceeded SESSION_MAX_AGE_HOURS or not_after."""
+    session_uuid = _parse_session_uuid(session_id)
+    if session_uuid is None:
+        return
+    try:
+        pool = get_pool()
+    except RuntimeError:
+        return
+
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT created_at, not_after
+            FROM auth.sessions
+            WHERE id = $1
+            """,
+            session_uuid,
+        )
+    if not row:
+        return
+
+    now = datetime.now(UTC)
+    max_age = timedelta(hours=settings.SESSION_MAX_AGE_HOURS)
+    created_at = row["created_at"]
+    not_after = row["not_after"]
+    if created_at is not None and (created_at + max_age) <= now:
+        raise AuthenticationError(
+            "Session expired after 24 hours. Please sign in again.",
+            code="SESSION_EXPIRED",
+        )
+    if not_after is not None and not_after <= now:
+        raise AuthenticationError(
+            "Session expired. Please sign in again.",
+            code="SESSION_EXPIRED",
+        )
+
+
 async def get_current_user(request: Request, token: str = Depends(get_token)) -> AuthenticatedUser:
-    """Validate JWT token and return authenticated principal."""
+    """Validate JWT token and enforce session age before returning authenticated principal."""
     user = verify_supabase_jwt(token)
+    await _enforce_max_session_age(user.session_id)
     request.state.user_id = str(user.user_id)
     return user
 
@@ -292,9 +342,27 @@ async def require_super_admin(
 
 
 async def require_trusted_kb_uploader(
-    profile: UserProfile = Depends(require_approved_user),
+    profile: UserProfile = Depends(require_not_suspended),
 ) -> UserProfile:
-    """Ensure Knowledge Base uploaders are approved accounts (parsed inside isolated sandbox)."""
+    """Authorize KB uploaders based on role and whether isolated parser student uploads are enabled."""
+    is_admin = profile.role in ("admin", "super_admin")
+    if is_admin:
+        if profile.approval_status != "approved":
+            raise AuthorizationError(
+                "Administrator account is not approved", code="ADMIN_NOT_APPROVED"
+            )
+        return profile
+
+    if not settings.kb_student_uploads_enabled:
+        raise AuthorizationError(
+            "Knowledge Base document uploads are currently restricted to administrators until isolated parser hosting is enabled.",
+            code="ADMIN_REQUIRED",
+        )
+    if profile.approval_status != "approved":
+        raise AuthorizationError(
+            f"Account approval status is {profile.approval_status}, expected approved",
+            code="ACCOUNT_NOT_APPROVED",
+        )
     return profile
 
 

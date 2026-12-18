@@ -6,9 +6,8 @@ import logging
 from typing import Any
 from uuid import UUID
 
-import asyncpg
-
 from app.core.config import settings
+from app.core.database import create_postgres_pool
 from app.modules.knowledge_base.embeddings.model_manifest import get_model_manifest
 
 logging.basicConfig(
@@ -32,7 +31,9 @@ async def run_embedding_backfill(
     manifest = get_model_manifest()
     fingerprint = manifest.model_fingerprint
 
-    pool = await asyncpg.create_pool(dsn=dsn, min_size=1, max_size=3)
+    pool = await create_postgres_pool(
+        dsn, min_size=1, max_size=3, purpose="backfill_embeddings_cli"
+    )
     try:
         async with pool.acquire() as conn:
             query = """

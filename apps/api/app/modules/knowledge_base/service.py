@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 from app.core.config import settings
 from app.core.database import get_admin_db_session
 from app.core.errors import (
+    AuthorizationError,
     BadRequestError,
     ConflictError,
     NotFoundError,
@@ -171,6 +172,25 @@ class KBService:
         user: UserProfile, req: UploadIntentRequest
     ) -> UploadIntentResponse:
         """Initiate document upload reservation with signed storage capability."""
+        is_admin = user.role in ("admin", "super_admin")
+        if is_admin:
+            if user.approval_status != "approved":
+                raise AuthorizationError(
+                    "Administrator account must be approved to upload Knowledge Base documents.",
+                    code="ADMIN_NOT_APPROVED",
+                )
+        else:
+            if not settings.kb_student_uploads_enabled:
+                raise AuthorizationError(
+                    "Knowledge Base document uploads are temporarily restricted to administrators until isolated parser hosting is enabled.",
+                    code="ADMIN_REQUIRED",
+                )
+            if user.approval_status != "approved":
+                raise AuthorizationError(
+                    f"Account approval status is {user.approval_status}, expected approved",
+                    code="ACCOUNT_NOT_APPROVED",
+                )
+
         # 1. Enforce per-user daily upload quota via Redis (100/day for admins)
         daily_limit = (
             100 if user.role in ("admin", "super_admin") else settings.KB_USER_DAILY_UPLOAD_LIMIT
@@ -256,6 +276,23 @@ class KBService:
     ) -> ConfirmUploadResponse:
         """Independently verify uploaded file in storage, validate structure, and enqueue extraction."""
         is_admin = user.role in ("admin", "super_admin")
+        if is_admin:
+            if user.approval_status != "approved":
+                raise AuthorizationError(
+                    "Administrator account must be approved to confirm Knowledge Base documents.",
+                    code="ADMIN_NOT_APPROVED",
+                )
+        else:
+            if not settings.kb_student_uploads_enabled:
+                raise AuthorizationError(
+                    "Knowledge Base document uploads are temporarily restricted to administrators until isolated parser hosting is enabled.",
+                    code="ADMIN_REQUIRED",
+                )
+            if user.approval_status != "approved":
+                raise AuthorizationError(
+                    f"Account approval status is {user.approval_status}, expected approved",
+                    code="ACCOUNT_NOT_APPROVED",
+                )
 
         # 1. Fetch document and verify authorization & state
         async with get_admin_db_session() as conn:
