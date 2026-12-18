@@ -342,13 +342,26 @@ async def require_super_admin(
 
 
 async def require_trusted_kb_uploader(
-    profile: UserProfile = Depends(require_admin),
+    profile: UserProfile = Depends(require_not_suspended),
 ) -> UserProfile:
-    """Restrict Knowledge Base uploads/parsing to approved trusted administrators while parser host isolation is pending."""
-    if profile.role not in ("admin", "super_admin"):
+    """Authorize KB uploaders based on role and whether isolated parser student uploads are enabled."""
+    is_admin = profile.role in ("admin", "super_admin")
+    if is_admin:
+        if profile.approval_status != "approved":
+            raise AuthorizationError(
+                "Administrator account is not approved", code="ADMIN_NOT_APPROVED"
+            )
+        return profile
+
+    if not settings.kb_student_uploads_enabled:
         raise AuthorizationError(
             "Knowledge Base document uploads are currently restricted to administrators until isolated parser hosting is enabled.",
             code="ADMIN_REQUIRED",
+        )
+    if profile.approval_status != "approved":
+        raise AuthorizationError(
+            f"Account approval status is {profile.approval_status}, expected approved",
+            code="ACCOUNT_NOT_APPROVED",
         )
     return profile
 

@@ -220,8 +220,11 @@ async def test_kb_auth_unapproved_student_forbidden(client: httpx.AsyncClient):
 
 
 @pytest.mark.asyncio
-async def test_kb_auth_non_contributor_approved_student_allowed(client: httpx.AsyncClient):
-    """Approved student with ZERO contributed cloud keys CAN read KB, while uploads remain restricted to admins."""
+async def test_kb_auth_non_contributor_approved_student_allowed(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    """Approved student with ZERO contributed cloud keys CAN read KB, while uploads remain restricted when KB_ALLOW_STUDENT_UPLOADS=False."""
+    monkeypatch.setattr(settings, "KB_ALLOW_STUDENT_UPLOADS", False)
     subject_id, topic_id, _ = await create_test_taxonomy()
     user_id = await create_db_user(role="user", status="approved")
     headers = setup_auth_context(user_id=user_id, role="user", status="approved")
@@ -790,8 +793,11 @@ async def test_kb_confirm_upload_checksum_mismatch_rejected(client: httpx.AsyncC
 
 
 @pytest.mark.asyncio
-async def test_kb_confirm_upload_unauthorized_user_rejected(client: httpx.AsyncClient):
+async def test_kb_confirm_upload_unauthorized_user_rejected(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
     """User B cannot confirm an upload reservation made by User A."""
+    monkeypatch.setattr(settings, "KB_ALLOW_STUDENT_UPLOADS", True)
     subject_id, topic_id, _ = await create_test_taxonomy()
     user_a = await create_db_user(status="approved")
     user_b = await create_db_user(status="approved")
@@ -810,8 +816,8 @@ async def test_kb_confirm_upload_unauthorized_user_rejected(client: httpx.AsyncC
     )
     doc_id = intent_resp.json()["document_id"]
 
-    # Switch to another trusted admin (User B) -> confirming User A's upload must be rejected
-    headers_b = setup_auth_context(user_id=user_b, role="admin")
+    # Switch to another approved student (User B) -> confirming User A's upload must be rejected
+    headers_b = setup_auth_context(user_id=user_b, role="user")
     confirm_resp = await client.post(
         f"/api/v1/kb/documents/{doc_id}/confirm-upload", headers=headers_b
     )
@@ -1236,8 +1242,11 @@ async def test_kb_delete_document_non_owner_blocked(client: httpx.AsyncClient):
 
 
 @pytest.mark.asyncio
-async def test_kb_normal_user_upload_confirm_blocked_and_own_delete_allowed(client: httpx.AsyncClient):
-    """Ordinary approved students are blocked from upload-intent/confirm-upload until isolated parser hosting exists, while owner-only deletion remains enforced."""
+async def test_kb_normal_user_upload_confirm_blocked_and_own_delete_allowed(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    """Ordinary approved students are blocked from upload-intent/confirm-upload when KB_ALLOW_STUDENT_UPLOADS=False, while owner-only deletion remains enforced."""
+    monkeypatch.setattr(settings, "KB_ALLOW_STUDENT_UPLOADS", False)
     subject_id, topic_id, _ = await create_test_taxonomy()
     student_a = await create_db_user(role="user", status="approved")
     student_b = await create_db_user(role="user", status="approved")

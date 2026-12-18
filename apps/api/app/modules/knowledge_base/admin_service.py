@@ -3,6 +3,7 @@
 import logging
 from uuid import UUID, uuid4
 
+from app.core.config import settings
 from app.core.database import get_admin_db_session
 from app.core.errors import BadRequestError, ConflictError, NotFoundError
 from app.modules.knowledge_base import admin_repository, repository, storage
@@ -926,8 +927,9 @@ class KBAdminService:
                         "Cannot retry extraction on an archived document. Restore the document first.",
                         code="DOCUMENT_ARCHIVED",
                     )
+                allow_students = settings.kb_student_uploads_enabled
                 if (
-                    doc["uploader_role"] not in ("admin", "super_admin")
+                    (not allow_students and doc["uploader_role"] not in ("admin", "super_admin"))
                     or doc["uploader_status"] != "approved"
                 ):
                     raise BadRequestError(

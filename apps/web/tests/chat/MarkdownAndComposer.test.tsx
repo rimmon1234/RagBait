@@ -68,6 +68,46 @@ describe("MarkdownMessageRenderer", () => {
     fireEvent.click(w1Btn);
     expect(onCitationClick).toHaveBeenCalledWith("W1");
   });
+
+  it("renders inline and display LaTeX notations via KaTeX without stripping plain currency", () => {
+    const markdown = [
+      "The time complexity is $O(n \\log n)$ and Einstein showed \\(E = mc^2\\) [S1].",
+      "",
+      "$$",
+      "\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}",
+      "$$",
+      "",
+      "Single-line block \\[\\alpha + \\beta = \\gamma\\] and price stays $50 and \\$10.",
+      "",
+      "```bash\necho $HOME\n```",
+    ].join("\n");
+
+    const { container } = render(
+      <MarkdownMessageRenderer content={markdown} onCitationClick={vi.fn()} />
+    );
+
+    const katexNodes = container.querySelectorAll(".katex");
+    expect(katexNodes.length).toBeGreaterThanOrEqual(4);
+    expect(screen.getByText(/price stays \$50 and \$10\./)).toBeInTheDocument();
+    expect(screen.getByText("echo $HOME")).toBeInTheDocument();
+  });
+
+  it("renders mermaid fenced blocks inside the MermaidDiagram component", () => {
+    const markdown = [
+      "Here is the state flow:",
+      "",
+      "```mermaid",
+      "flowchart LR",
+      "  A[Client] --> B[API]",
+      "```",
+    ].join("\n");
+
+    render(<MarkdownMessageRenderer content={markdown} isProvisional={true} />);
+
+    expect(screen.getByTestId("mermaid-diagram-block")).toBeInTheDocument();
+    expect(screen.getByText(/Mermaid Diagram/i)).toBeInTheDocument();
+    expect(screen.getByText(/flowchart LR/)).toBeInTheDocument();
+  });
 });
 
 describe("ChatComposer", () => {

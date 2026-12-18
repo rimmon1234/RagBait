@@ -8,6 +8,8 @@ from uuid import UUID
 
 import asyncpg
 
+from app.core.config import settings
+
 logger = logging.getLogger("ragbait.kb.job_repository")
 
 
@@ -15,6 +17,7 @@ async def claim_next_job(
     conn: asyncpg.Connection,
     worker_id: str,
     lease_ttl_seconds: int = 120,
+    allow_student_uploads: bool | None = None,
 ) -> dict[str, Any] | None:
     """Atomically claim the next eligible extraction job using consistent document-first locking.
 
@@ -29,6 +32,11 @@ async def claim_next_job(
     - Atomically updates document extraction_status to 'processing' and job to 'processing' in a single query.
     - Strictly avoids lock-order inversions with document deletion, heartbeat, and completion transactions.
     """
+    allow_students = (
+        allow_student_uploads
+        if allow_student_uploads is not None
+        else settings.kb_student_uploads_enabled
+    )
     row = await conn.fetchrow(
         """
         WITH eligible_doc AS (
@@ -54,7 +62,7 @@ async def claim_next_job(
             AND d.is_archived = false
             AND t.is_active = true
             AND s.is_active = true
-            AND up.role IN ('admin', 'super_admin')
+            AND ($3::boolean OR up.role IN ('admin', 'super_admin'))
             AND up.approval_status = 'approved'
             AND j.attempts < j.max_attempts
             ORDER BY j.scheduled_at ASC
@@ -91,6 +99,7 @@ async def claim_next_job(
         """,
         worker_id,
         str(lease_ttl_seconds),
+        allow_students,
     )
 
     if not row:
@@ -176,13 +185,14 @@ async def complete_job_success(
             """,
             document_id,
         )
+        allow_students = settings.kb_student_uploads_enabled
         if (
             not doc
             or doc["upload_status"] != "uploaded"
             or doc["is_archived"]
             or not doc["topic_active"]
             or not doc["subject_active"]
-            or doc["uploader_role"] not in ("admin", "super_admin")
+            or (not allow_students and doc["uploader_role"] not in ("admin", "super_admin"))
             or doc["uploader_status"] != "approved"
         ):
             logger.warning(

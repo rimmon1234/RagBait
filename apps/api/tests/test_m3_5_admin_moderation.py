@@ -1107,8 +1107,11 @@ async def test_worker_taxonomy_fencing_lifecycle():
 
 
 @pytest.mark.asyncio
-async def test_uploader_pending_visibility_and_taxonomy_enforcement():
+async def test_uploader_pending_visibility_and_taxonomy_enforcement(monkeypatch: pytest.MonkeyPatch):
     """Verify trusted uploader can view own pending document, students cannot, and inactive taxonomy blocks."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "KB_ALLOW_STUDENT_UPLOADS", False)
     admin_id, admin_token = await create_user_helper(role="admin", status="approved")
     uploader_id, uploader_token = await create_user_helper(role="admin", status="approved")
     other_id, other_token = await create_user_helper(role="user", status="approved")

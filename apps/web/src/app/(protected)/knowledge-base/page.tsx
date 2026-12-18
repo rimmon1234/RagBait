@@ -12,7 +12,8 @@ import { DocumentUploadModal } from "@/components/knowledge-base/DocumentUploadM
 export default function KnowledgeBaseCataloguePage() {
   const { user: currentUser } = useCurrentUser();
   const isAdmin = currentUser?.role === "admin" || currentUser?.role === "super_admin";
-  const canUpload = isAdmin;
+  const canUpload =
+    isAdmin || Boolean(currentUser?.can_upload_kb && currentUser?.approval_status === "approved");
   const { subjects, loading, error, refetch } = useKnowledgeSubjects();
   const [search, setSearch] = useState("");
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
@@ -46,6 +47,8 @@ export default function KnowledgeBaseCataloguePage() {
                       Browse and upload lecture notes, syllabus materials, and study guides organized by subject.
                       {isAdmin
                         ? " Administrators can manage subjects, upload materials, and moderate all resources."
+                        : canUpload
+                        ? " Browse and upload lecture notes or study guides organized by subject (you can delete materials you uploaded)."
                         : " Browse verified lecture notes, syllabus materials, and study guides organized by subject."}
                     </p>
                   </div>

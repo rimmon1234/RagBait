@@ -320,3 +320,38 @@ describe("Knowledge Base Pages Integration", () => {
     expect(screen.getAllByTitle("Delete study document")).toHaveLength(1);
   });
 });
+
+
+describe("Knowledge Base Student Upload Capability Flag", () => {
+  it("shows Upload Material to approved normal students when backend sets can_upload_kb=true while restricting delete to own docs", async () => {
+    vi.mocked(api.fetchWithAuth).mockImplementation(async (url: string) => {
+      if (url.includes("/api/v1/me")) {
+        return { ...mockProfile, role: "user", can_upload_kb: true };
+      }
+      if (url.includes("/api/v1/kb/subjects/sub-1/topics")) {
+        return mockTopics;
+      }
+      if (url.includes("/api/v1/kb/subjects")) {
+        return mockSubjects;
+      }
+      if (url.includes("/api/v1/kb/topics/top-1/documents")) {
+        return {
+          items: mockDocuments,
+          total: 2,
+          limit: 20,
+          offset: 0,
+        };
+      }
+      throw new Error(`Unhandled url: ${url}`);
+    });
+
+    render(<TopicDocumentsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText("SQL Joins and Subqueries Cheatsheet")).toBeInTheDocument();
+    });
+
+    expect(screen.getByRole("button", { name: /Upload Material/i })).toBeInTheDocument();
+    expect(screen.getAllByTitle("Delete study document")).toHaveLength(1);
+  });
+});

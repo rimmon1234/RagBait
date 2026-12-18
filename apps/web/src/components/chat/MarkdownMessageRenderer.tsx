@@ -1,6 +1,8 @@
 "use client";
 
-import React, { Fragment } from "react";
+import React, { Fragment, useState } from "react";
+import katex from "katex";
+import { MermaidDiagram } from "@/components/chat/MermaidDiagram";
 
 export interface MarkdownMessageRendererProps {
   content: string;
@@ -9,7 +11,7 @@ export interface MarkdownMessageRendererProps {
 }
 
 const CITATION_OR_INLINE_TOKEN_REGEX =
-  /(`[^`\n]+`|\*\*[^*\n]+?\*\*|\*[^*\n]+?\*|\[[^\]]+\]\([^)\s]+\)|\[((?:S|W)[1-9][0-9]*)\])/;
+  /(\\\$|`[^`\n]+`|\$\$[^$\n]+?\$\$|\\\[[^\n]+?\\\]|\\\([^\n]+?\\\)|\$(?!\s)(?:\\.|[^$\\\n])+(?<!\s)\$|\*\*[^*\n]+?\*\*|\*[^*\n]+?\*|\[[^\]]+\]\([^)\s]+\)|\[((?:S|W)[1-9][0-9]*)\])/;
 
 function isSafeHref(rawUrl: string): boolean {
   const trimmed = rawUrl.trim();
@@ -23,6 +25,53 @@ function isSafeHref(rawUrl: string): boolean {
   } catch {
     return false;
   }
+}
+
+function looksLikeCurrencyAmount(mathBody: string): boolean {
+  // Avoid treating plain dollar amounts like "$50" or "$1,200.00" as inline TeX
+  return /^\d[\d,.]*(?:\s*(?:-|to|and)\s*\$?\d[\d,.]*)?$/i.test(mathBody.trim());
+}
+
+function renderKatexHtml(latex: string, displayMode: boolean): string {
+  return katex.renderToString(latex.trim(), {
+    displayMode,
+    throwOnError: false,
+    strict: "ignore",
+    trust: false,
+    output: "htmlAndMathml",
+  });
+}
+
+function CodeBlockCard({ lang, code }: { lang: string; code: string }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard?.writeText(code);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard unavailable in restricted browser context
+    }
+  };
+
+  return (
+    <div className="my-2 overflow-hidden rounded-xl border border-gray-800 bg-gray-900 text-gray-100">
+      <div className="flex items-center justify-between border-b border-gray-800 bg-gray-950/70 px-3 py-1 text-[11px] font-mono text-gray-400">
+        <span className="uppercase tracking-wide">{lang || "text"}</span>
+        <button
+          type="button"
+          onClick={handleCopy}
+          className="rounded px-1.5 py-0.5 text-[10px] font-sans font-medium text-gray-300 hover:bg-gray-800 hover:text-white"
+        >
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+      <pre className="overflow-x-auto whitespace-pre p-3 font-mono text-xs leading-relaxed">
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
 }
 
 function renderInlineContent(
@@ -75,15 +124,54 @@ function renderInlineContent(
           [{citationKey}]
         </button>
       );
+    } else if (token === "\\$") {
+      nodes.push(<Fragment key={`${options.keyPrefix}-dlr-${partIdx++}`}>$</Fragment>);
     } else if (token.startsWith("`") && token.endsWith("`")) {
       nodes.push(
         <code
           key={`${options.keyPrefix}-code-${partIdx++}`}
-          className="rounded bg-gray-100 px-1.5 py-0.5 font-mono text-[0.85em] text-gray-800 border border-gray-200"
+          className="rounded border border-gray-200 bg-gray-100 px-1.5 py-0.5 font-mono text-[0.85em] text-gray-800"
         >
           {token.slice(1, -1)}
         </code>
       );
+    } else if (
+      (token.startsWith("$$") && token.endsWith("$$")) ||
+      (token.startsWith("\\[") && token.endsWith("\\]"))
+    ) {
+      const latex = token.slice(2, -2);
+      const html = renderKatexHtml(latex, true);
+      nodes.push(
+        <span
+          key={`${options.keyPrefix}-mathd-${partIdx++}`}
+          className="my-1 block overflow-x-auto text-center"
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      );
+    } else if (token.startsWith("\\(") && token.endsWith("\\)")) {
+      const latex = token.slice(2, -2);
+      const html = renderKatexHtml(latex, false);
+      nodes.push(
+        <span
+          key={`${options.keyPrefix}-mathp-${partIdx++}`}
+          className="inline-block align-middle"
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      );
+    } else if (token.startsWith("$") && token.endsWith("$")) {
+      const latex = token.slice(1, -1);
+      if (looksLikeCurrencyAmount(latex)) {
+        nodes.push(<Fragment key={`${options.keyPrefix}-cur-${partIdx++}`}>{token}</Fragment>);
+      } else {
+        const html = renderKatexHtml(latex, false);
+        nodes.push(
+          <span
+            key={`${options.keyPrefix}-math-${partIdx++}`}
+            className="inline-block align-middle"
+            dangerouslySetInnerHTML={{ __html: html }}
+          />
+        );
+      }
     } else if (token.startsWith("**") && token.endsWith("**")) {
       nodes.push(
         <strong key={`${options.keyPrefix}-b-${partIdx++}`} className="font-semibold text-gray-900">
@@ -147,9 +235,9 @@ function splitTableRow(line: string): string[] {
 }
 
 /**
- * Pure React Markdown & citation chip renderer with ZERO HTML string injection (`dangerouslySetInnerHTML`).
- * Supports headings, paragraphs, ordered/unordered lists, blockquotes, fenced code blocks,
- * GFM pipe tables, safe HTTP(S)/relative links, and interactive [Sn] citation chips.
+ * Pure React Markdown, KaTeX math, Mermaid diagram, and citation chip renderer.
+ * Never injects raw LLM HTML: non-math/non-mermaid text renders purely as React text nodes,
+ * KaTeX runs with `trust: false`, and Mermaid runs with `securityLevel: "strict"`.
  */
 export const MarkdownMessageRenderer = React.memo(function MarkdownMessageRenderer({
   content,
@@ -169,11 +257,11 @@ export const MarkdownMessageRenderer = React.memo(function MarkdownMessageRender
       continue;
     }
 
-    // 1. Fenced code block (``` or ~~~)
+    // 1. Fenced code block (``` or ~~~) including ```mermaid diagrams
     const fenceMatch = /^(`{3,}|~{3,})([a-zA-Z0-9_+-]*)\s*$/.exec(line.trim());
     if (fenceMatch) {
       const fence = fenceMatch[1];
-      const lang = fenceMatch[2];
+      const lang = fenceMatch[2].toLowerCase();
       const codeLines: string[] = [];
       i += 1;
       while (i < lines.length && !lines[i].trim().startsWith(fence)) {
@@ -181,25 +269,75 @@ export const MarkdownMessageRenderer = React.memo(function MarkdownMessageRender
         i += 1;
       }
       if (i < lines.length) i += 1;
+      const codeBody = codeLines.join("\n");
+
+      if (lang === "mermaid") {
+        blocks.push(
+          <MermaidDiagram
+            key={`mermaid-${blocks.length}`}
+            code={codeBody}
+            isProvisional={isProvisional}
+          />
+        );
+      } else {
+        blocks.push(<CodeBlockCard key={`code-${blocks.length}`} lang={lang} code={codeBody} />);
+      }
+      continue;
+    }
+
+    // 2. Display math blocks: $$ ... $$ or \[ ... \] (single-line or multi-line)
+    const trimmedLine = line.trim();
+    const isDollarBlockStart = trimmedLine.startsWith("$$");
+    const isBracketBlockStart = trimmedLine.startsWith("\\[");
+    if (isDollarBlockStart || isBracketBlockStart) {
+      const openDelim = isDollarBlockStart ? "$$" : "\\[";
+      const closeDelim = isDollarBlockStart ? "$$" : "\\]";
+      let mathContent = "";
+
+      if (
+        trimmedLine.length > openDelim.length + closeDelim.length &&
+        trimmedLine.endsWith(closeDelim)
+      ) {
+        mathContent = trimmedLine.slice(openDelim.length, -closeDelim.length);
+        i += 1;
+      } else {
+        const mathLines: string[] = [];
+        const firstRemainder = trimmedLine.slice(openDelim.length).trim();
+        if (firstRemainder) mathLines.push(firstRemainder);
+        i += 1;
+        while (i < lines.length) {
+          const curTrimmed = lines[i].trim();
+          if (curTrimmed.endsWith(closeDelim)) {
+            const beforeClose = curTrimmed.slice(0, -closeDelim.length).trim();
+            if (beforeClose) mathLines.push(beforeClose);
+            i += 1;
+            break;
+          }
+          mathLines.push(lines[i]);
+          i += 1;
+        }
+        mathContent = mathLines.join("\n");
+      }
+
+      const html = renderKatexHtml(mathContent, true);
       blocks.push(
         <div
-          key={`code-${blocks.length}`}
-          className="my-2 overflow-hidden rounded-xl border border-gray-800 bg-gray-900 text-gray-100"
-        >
-          {lang && (
-            <div className="border-b border-gray-800 bg-gray-950/70 px-3 py-1 text-[11px] font-mono uppercase tracking-wide text-gray-400">
-              {lang}
-            </div>
-          )}
-          <pre className="overflow-x-auto p-3 font-mono text-xs leading-relaxed">
-            <code>{codeLines.join("\n")}</code>
-          </pre>
-        </div>
+          key={`mathblk-${blocks.length}`}
+          className="my-2 overflow-x-auto rounded-lg bg-white/70 px-3 py-2 text-center"
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
       );
       continue;
     }
 
-    // 2. Headings (# through ######)
+    // 3. Horizontal rule
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmedLine)) {
+      blocks.push(<hr key={`hr-${blocks.length}`} className="my-3 border-slate-200" />);
+      i += 1;
+      continue;
+    }
+
+    // 4. Headings (# through ######)
     const headingMatch = /^(#{1,6})\s+(.+)$/.exec(line);
     if (headingMatch) {
       const level = headingMatch[1].length;
@@ -226,7 +364,7 @@ export const MarkdownMessageRenderer = React.memo(function MarkdownMessageRender
       continue;
     }
 
-    // 3. Pipe Table (header row + separator row)
+    // 5. Pipe Table (header row + separator row)
     if (line.includes("|") && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1])) {
       const headers = splitTableRow(line);
       i += 2;
@@ -275,7 +413,7 @@ export const MarkdownMessageRenderer = React.memo(function MarkdownMessageRender
       continue;
     }
 
-    // 4. Blockquote (>)
+    // 6. Blockquote (>)
     if (/^\s*>\s?/.test(line)) {
       const quoteLines: string[] = [];
       while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
@@ -285,7 +423,7 @@ export const MarkdownMessageRenderer = React.memo(function MarkdownMessageRender
       blocks.push(
         <blockquote
           key={`bq-${blocks.length}`}
-          className="my-2 border-l-3 border-blue-300 bg-blue-50/40 pl-3 py-1 text-gray-700 italic"
+          className="my-2 border-l-4 border-blue-300 bg-blue-50/40 py-1 pl-3 italic text-gray-700"
         >
           {renderInlineContent(quoteLines.join(" "), {
             keyPrefix: `bq-${blocks.length}`,
@@ -297,7 +435,7 @@ export const MarkdownMessageRenderer = React.memo(function MarkdownMessageRender
       continue;
     }
 
-    // 5. Unordered list (- or *)
+    // 7. Unordered list (- or *)
     if (/^\s*[-*]\s+/.test(line)) {
       const items: string[] = [];
       while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
@@ -323,7 +461,7 @@ export const MarkdownMessageRenderer = React.memo(function MarkdownMessageRender
       continue;
     }
 
-    // 6. Ordered list (1. )
+    // 8. Ordered list (1. )
     if (/^\s*\d+\.\s+/.test(line)) {
       const items: string[] = [];
       while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
@@ -349,12 +487,14 @@ export const MarkdownMessageRenderer = React.memo(function MarkdownMessageRender
       continue;
     }
 
-    // 7. Paragraph (collect contiguous non-block lines)
+    // 9. Paragraph (collect contiguous non-block lines)
     const paraLines: string[] = [];
     while (
       i < lines.length &&
       lines[i].trim() !== "" &&
       !/^(`{3,}|~{3,})/.test(lines[i].trim()) &&
+      !/^(\$\$|\\\[)/.test(lines[i].trim()) &&
+      !/^(?:-{3,}|\*{3,}|_{3,})$/.test(lines[i].trim()) &&
       !/^#{1,6}\s+/.test(lines[i]) &&
       !/^\s*>\s?/.test(lines[i]) &&
       !/^\s*[-*]\s+/.test(lines[i]) &&

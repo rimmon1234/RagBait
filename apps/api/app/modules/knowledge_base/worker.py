@@ -15,6 +15,7 @@ from uuid import UUID
 
 import asyncpg
 
+from app.core.config import settings
 from app.core.database import create_postgres_pool
 from app.core.errors import NotFoundError
 from app.modules.knowledge_base.extractor_exceptions import (
@@ -207,7 +208,12 @@ class KnowledgeBaseExtractionWorker:
         expected_sha256: str | None = job["sha256_checksum"]
         uploader_role: str | None = job.get("uploader_role")
 
-        if "uploader_role" in job and uploader_role not in ("admin", "super_admin"):
+        allowed_roles = (
+            ("admin", "super_admin", "user")
+            if settings.kb_student_uploads_enabled
+            else ("admin", "super_admin")
+        )
+        if "uploader_role" in job and uploader_role not in allowed_roles:
             logger.error(
                 "Refusing to execute parser for untrusted uploader_role='%s' on job %s (doc %s)",
                 uploader_role,

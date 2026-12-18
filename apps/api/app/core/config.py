@@ -171,6 +171,21 @@ class Settings(BaseSettings):
     KB_SIGNED_UPLOAD_EXPIRY_SECONDS: int = 7200  # 2 hours
     KB_SIGNED_DOWNLOAD_EXPIRY_SECONDS: int = 300  # 5 minutes
     KB_USER_DAILY_UPLOAD_LIMIT: int = 20
+    KB_ALLOW_STUDENT_UPLOADS: bool = Field(
+        default=False,
+        description="Allow approved non-admin students to upload KB documents when parser container isolation is active",
+    )
+    KB_PARSER_HOST_ISOLATED: bool = Field(
+        default=False,
+        description="Explicit production confirmation that the dedicated external Docker parser VM is active",
+    )
+
+    @property
+    def kb_student_uploads_enabled(self) -> bool:
+        """Whether approved non-admin users are permitted to initiate KB document uploads."""
+        if self.ENVIRONMENT == "production":
+            return bool(self.KB_ALLOW_STUDENT_UPLOADS and self.KB_PARSER_HOST_ISOLATED)
+        return bool(self.KB_ALLOW_STUDENT_UPLOADS)
 
     @model_validator(mode="after")
     def validate_security_configuration(self) -> "Settings":
@@ -291,6 +306,10 @@ class Settings(BaseSettings):
             if self.COMMUNITY_REDIS_URL == self.REDIS_URL:
                 raise ValueError(
                     "COMMUNITY_REDIS_URL must use a dedicated volatile Redis instance distinct from REDIS_URL in production"
+                )
+            if self.KB_ALLOW_STUDENT_UPLOADS and not self.KB_PARSER_HOST_ISOLATED:
+                raise ValueError(
+                    "KB_ALLOW_STUDENT_UPLOADS cannot be enabled in production without KB_PARSER_HOST_ISOLATED=true"
                 )
 
         if len(self.COMMUNITY_SERVER_SIGNING_KEY_HEX) != 64:

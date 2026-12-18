@@ -9,8 +9,10 @@ import httpx
 import pytest
 from httpx import ASGITransport
 
-from app.core.dependencies import get_current_profile
+from app.core.config import Settings, settings
+from app.core.dependencies import get_current_profile, get_current_user
 from app.core.errors import BadRequestError
+from app.core.security import AuthenticatedUser
 from app.main import app
 from app.modules.knowledge_base.admin_schemas import JobRetryRequest
 from app.modules.knowledge_base.admin_service import KBAdminService
@@ -48,7 +50,9 @@ async def test_untrusted_principals_cannot_create_upload_intent_or_confirm_with_
     role: str,
     approval_status: str,
     expected_code: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(settings, "KB_ALLOW_STUDENT_UPLOADS", False)
     profile = _make_profile(role=role, approval_status=approval_status)
     app.dependency_overrides[get_current_profile] = lambda: profile
     try:
@@ -95,7 +99,10 @@ async def test_untrusted_principals_cannot_create_upload_intent_or_confirm_with_
 
 
 @pytest.mark.asyncio
-async def test_extraction_worker_blocks_non_admin_job_before_storage_or_parser() -> None:
+async def test_extraction_worker_blocks_non_admin_job_before_storage_or_parser(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "KB_ALLOW_STUDENT_UPLOADS", False)
     worker = KnowledgeBaseExtractionWorker(
         settings=WorkerSettings(
             DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres"
@@ -140,7 +147,10 @@ async def test_extraction_worker_blocks_non_admin_job_before_storage_or_parser()
 
 
 @pytest.mark.asyncio
-async def test_retry_job_blocks_non_admin_uploaded_document() -> None:
+async def test_retry_job_blocks_non_admin_uploaded_document(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "KB_ALLOW_STUDENT_UPLOADS", False)
     admin_user = _make_profile(role="admin", approval_status="approved")
 
     @asynccontextmanager
@@ -180,3 +190,63 @@ async def test_retry_job_blocks_non_admin_uploaded_document() -> None:
                 admin_user, uuid4(), JobRetryRequest(reason="retry blocked check")
             )
         assert err.value.code == "UNTRUSTED_DOCUMENT_PARSER_BLOCKED"
+
+
+@pytest.mark.asyncio
+async def test_local_dev_student_uploads_allowed_when_enabled_and_blocked_in_production(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When KB_ALLOW_STUDENT_UPLOADS=True in dev, approved students get upload permission and /me exposes can_upload_kb."""
+    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
+    monkeypatch.setattr(settings, "KB_ALLOW_STUDENT_UPLOADS", True)
+
+    student = _make_profile(role="user", approval_status="approved")
+    app.dependency_overrides[get_current_profile] = lambda: student
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+        user_id=student.id,
+        email=student.email,
+        role="authenticated",
+        session_id=str(uuid4()),
+        claims={},
+    )
+    try:
+        async with httpx.AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            me_resp = await client.get("/api/v1/me")
+            assert me_resp.status_code == 200
+            assert me_resp.json()["can_upload_kb"] is True
+
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        signing_hex = "11" * 32
+        verifying_hex = (
+            Ed25519PrivateKey.from_private_bytes(bytes.fromhex(signing_hex))
+            .public_key()
+            .public_bytes_raw()
+            .hex()
+        )
+        with pytest.raises(ValueError, match="KB_PARSER_HOST_ISOLATED"):
+            Settings(
+                ENVIRONMENT="production",
+                DEBUG=False,
+                KMS_TYPE="aws_kms",
+                AWS_REGION="us-east-1",
+                AWS_KMS_KEY_ARN="arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab",
+                CORS_ORIGINS=["https://app.ragbait.example"],
+                DATABASE_URL="postgresql://postgres:strongpass@aws-0-us-east-1.pooler.supabase.com:6543/postgres",
+                VAULT_DATABASE_URL="postgresql://ragbait_vault_user:strongpass@aws-0-us-east-1.pooler.supabase.com:6543/postgres",
+                REDIS_URL="rediss://default:secret@red-xyz.render.com:6379",
+                SUPABASE_URL="https://ndncfjcvxhkneozjxokr.supabase.co",
+                SUPABASE_ANON_KEY="prod-anon-key-at-least-32-chars-long-value",
+                SUPABASE_SERVICE_ROLE_KEY="prod-service-key-at-least-32-chars-long-value",
+                SUPABASE_JWT_SECRET="prod-jwt-secret-at-least-32-chars-long-value",
+                VAULT_MASTER_KEY="secure-prod-master-key-32-characters!",
+                VAULT_PEPPER_SECRET="secure-prod-pepper-secret-32-chars-long!",
+                COMMUNITY_SERVER_SIGNING_KEY_HEX=signing_hex,
+                COMMUNITY_SERVER_VERIFYING_KEY_HEX=verifying_hex,
+                KB_ALLOW_STUDENT_UPLOADS=True,
+                KB_PARSER_HOST_ISOLATED=False,
+            )
+    finally:
+        app.dependency_overrides.clear()
